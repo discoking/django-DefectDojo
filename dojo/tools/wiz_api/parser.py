@@ -140,5 +140,5 @@ class WizApiParser:
         score = record.get("score")
         if isinstance(score, (int, float)):
             finding.cvssv3_score = float(score)
-        finding.date = _date(record.get("firstDetectedAt") or record.get("detectedAt"))
+        finding.date = _date(record.get("firstDetectedAt"))
         return finding

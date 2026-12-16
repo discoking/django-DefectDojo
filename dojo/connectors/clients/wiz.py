@@ -40,7 +40,7 @@ query VulnerabilityFindings($first: Int, $after: String, $filterBy: Vulnerabilit
     nodes {
       id name CVEDescription description score exploitabilityScore hasExploit hasCisaKevExploit
       status vendorSeverity detectionMethod version fixedVersion locationPath remediation link
-      detectedAt firstDetectedAt lastDetectedAt resolvedAt
+      firstDetectedAt lastDetectedAt resolvedAt
       vulnerableAsset { ... on VulnerableAssetBase { id type name cloudPlatform region subscriptionName subscriptionExternalId providerUniqueId } }
     }
     pageInfo { hasNextPage endCursor }
@@ -99,9 +99,19 @@ class WizClient(BaseConnectorClient):
         return data.get("data") or {}
 
     def test_connection(self) -> str:
+        """
+        Authenticate, then run each configured query for a single row.
+
+        Wiz validates the whole selection set before it runs a query, so this reports every field the
+        tenant's schema rejects (or a permission it lacks) in seconds, without a full import.
+        """
         token = self._token()
         self._graphql(token, "query { __typename }", {}, "Wiz connection test")
-        return "Connected to Wiz"
+        datasets = self._datasets()
+        for dataset in datasets:
+            query, _root, _kind, base_filter = _DATASET_SPEC[dataset]
+            self._graphql(token, query, {"first": 1, "after": None, "filterBy": dict(base_filter)}, f"Wiz {dataset} query check")
+        return f"Connected to Wiz; the {' and '.join(datasets)} queries are accepted"
 
     def _datasets(self) -> list[str]:
         requested = self.config.get("datasets") or list(DATASETS)

@@ -119,7 +119,7 @@ class BaseConnectorClient(ABC):
         errors = body.get("errors")
         messages = [str(e["message"]) for e in (errors if isinstance(errors, list) else []) if isinstance(e, dict) and e.get("message")]
         messages.extend(body[key] for key in ("error_description", "message", "error") if isinstance(body.get(key), str))
-        return "; ".join(messages[:3])[:MAX_DETAIL_LENGTH]
+        return "; ".join(messages[:10])[:MAX_DETAIL_LENGTH]
 
     @staticmethod
     def _json(response: requests.Response, what: str) -> Any:

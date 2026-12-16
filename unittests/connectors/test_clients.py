@@ -142,6 +142,36 @@ class TestWizClient(TestCase):
         with self.assertRaisesRegex(ConnectorError, "Cannot query field x"):
             list(client.iter_records())
 
+    def test_connection_runs_every_query_for_one_row(self):
+        client, session = self.make(
+            response(200, {"access_token": "tok"}), response(200, {"data": {"__typename": "Query"}}),
+            self.page("issues", []), self.page("vulnerabilityFindings", []),
+        )
+        message = client.test_connection()
+        self.assertIn("issues and vulnerabilities", message)
+        checks = [c.kwargs["json"] for c in session.request.call_args_list[2:]]
+        self.assertEqual([1, 1], [c["variables"]["first"] for c in checks])
+        self.assertIn("vulnerabilityFindings", checks[1]["query"])
+
+    def test_connection_reports_a_field_wiz_rejects(self):
+        client, _ = self.make(
+            response(200, {"access_token": "tok"}), response(200, {"data": {"__typename": "Query"}}),
+            self.page("issues", []),
+            response(400, {"errors": [{"message": 'Cannot query field "foo" on type "VulnerabilityFinding".'}, {"message": 'Cannot query field "bar" on type "VulnerabilityFinding".'}]}),
+        )
+        with self.assertRaises(ConnectorError) as ctx:
+            client.test_connection()
+        text = str(ctx.exception)
+        self.assertIn("vulnerabilities query check", text)
+        self.assertIn('"foo"', text)
+        self.assertIn('"bar"', text, "every rejected field is listed, not only the first")
+
+    def test_queries_do_not_request_fields_wiz_does_not_have(self):
+        from dojo.connectors.clients.wiz import ISSUES_QUERY, VULNERABILITIES_QUERY  # noqa: PLC0415
+        # Rejected by a real tenant: "Cannot query field detectedAt on type VulnerabilityFinding".
+        self.assertNotIn("detectedAt ", VULNERABILITIES_QUERY.replace("firstDetectedAt", "").replace("lastDetectedAt", ""))
+        self.assertNotIn("detectedAt", ISSUES_QUERY.replace("firstDetectedAt", "").replace("lastDetectedAt", ""))
+
     def test_missing_token_raises(self):
         client, _ = self.make(response(200, {}))
         with self.assertRaisesRegex(ConnectorError, "no access token"):
