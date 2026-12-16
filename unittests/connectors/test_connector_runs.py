@@ -145,3 +145,14 @@ class TestConnectorRuns(DojoTestCase):
             self.assertEqual(1, run_due_connectors())
         delay.assert_called_once_with(self.connector.pk)
         self.assertNotEqual(not_due.pk, self.connector.pk)
+
+    def test_tasks_accept_the_arguments_the_project_task_base_adds(self):
+        """DojoAsyncTask.apply_async injects async_user_id; a task whose signature rejects it raises TypeError."""
+        from dojo.connectors.tasks import run_connector_task  # noqa: PLC0415
+        run_connector_task.apply_async(args=[self.connector.pk], kwargs={"force": True})
+        run_due_connectors.apply_async()
+        # and the injected argument is stripped again before the task body runs
+        with patch("dojo.connectors.tasks.run_connector") as run:
+            run.return_value = None
+            self.assertEqual("skipped", run_connector_task(self.connector.pk, force=True, async_user_id=self.user.pk))
+        run.assert_called_once_with(self.connector.pk, force=True)

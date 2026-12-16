@@ -197,3 +197,9 @@ class TestConnectorUi(DojoTestCase):
         self.assertContains(response, "There are no engagements yet.")
         self.assertContains(response, reverse("product"))
         self.assertNotContains(self.client.get(reverse("connectors")), "connector-no-engagements")
+
+    def test_run_now_really_dispatches_the_task(self):
+        """No mocking of .delay(): the project's task base adds kwargs that the task signature must accept."""
+        connector = self.make()
+        response = self.client.post(reverse("run_connector", args=[connector.pk]))
+        self.assertEqual(302, response.status_code, "dispatching the task must not raise")
