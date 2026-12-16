@@ -4,6 +4,10 @@
     <h3>Runs of {{ conf.label }}</h3>
     <p><a href="{% url 'connectors' %}">&larr; Back to API Connectors</a></p>
     {% if runs %}
+        {% if any_running %}
+            <p class="text-info"><i class="fa-solid fa-spinner fa-spin"></i> A run is in progress. This page reloads every 10 seconds; the records fetched so far are shown below.</p>
+            <script type="text/javascript">setTimeout(function () { window.location.reload(); }, 10000);</script>
+        {% endif %}
         <div class="panel panel-default table-responsive">
             <table class="tablesorter-bootstrap table table-condensed table-striped">
                 <thead>

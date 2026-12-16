@@ -73,7 +73,8 @@ def connector_runs(request, cid):
     conf = get_object_or_404(Connector, pk=cid)
     runs = ConnectorRun.objects.filter(connector=conf).order_by("-started")[:RUN_HISTORY_SHOWN]
     add_breadcrumb(title=_("API Connector runs"), top_level=False, request=request)
-    return render(request, "dojo/connector_runs.html", {"conf": conf, "runs": runs, "shown": RUN_HISTORY_SHOWN})
+    any_running = any(run.status == ConnectorRun.STATUS_RUNNING for run in runs)
+    return render(request, "dojo/connector_runs.html", {"conf": conf, "runs": runs, "shown": RUN_HISTORY_SHOWN, "any_running": any_running})
 
 
 @require_POST

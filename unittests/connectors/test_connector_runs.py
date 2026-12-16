@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError
 from dojo.connectors.models import Connector, ConnectorRun
-from dojo.connectors.services import run_connector
+from dojo.connectors.services import run_connector, spool_records
 from dojo.connectors.tasks import run_due_connectors
 from dojo.models import Dojo_User, Engagement, Finding
 from unittests.dojo_test_case import DojoTestCase, versioned_fixtures
@@ -156,3 +156,34 @@ class TestConnectorRuns(DojoTestCase):
             run.return_value = None
             self.assertEqual("skipped", run_connector_task(self.connector.pk, force=True, async_user_id=self.user.pk))
         run.assert_called_once_with(self.connector.pk, force=True)
+
+    def test_progress_is_reported_while_fetching(self):
+        reported = []
+        with patch("dojo.connectors.services.PROGRESS_EVERY", 2):
+            FakeClient.records = [tenable_record(i) for i in range(5)]
+            spool, count = spool_records(FakeClient(), on_progress=reported.append)
+            spool.close()
+        self.assertEqual(5, count)
+        self.assertEqual([2, 4, 5], reported, "every PROGRESS_EVERY records, then the final count")
+
+    def test_no_extra_final_report_when_count_is_a_multiple(self):
+        reported = []
+        with patch("dojo.connectors.services.PROGRESS_EVERY", 2):
+            FakeClient.records = [tenable_record(i) for i in range(4)]
+            spool, _ = spool_records(FakeClient(), on_progress=reported.append)
+            spool.close()
+        self.assertEqual([2, 4], reported)
+
+    def test_run_row_shows_the_fetched_count_while_the_import_is_still_running(self):
+        FakeClient.records = [tenable_record(i) for i in range(5)]
+        seen = {}
+
+        def spy_import(**kwargs):
+            seen["records_fetched"] = ConnectorRun.objects.get().records_fetched
+            seen["status"] = ConnectorRun.objects.get().status
+            msg = "stop here"
+            raise ConnectorError(msg)
+
+        with patch("dojo.importers.services.import_scan", side_effect=spy_import):
+            run_connector(self.connector.pk)
+        self.assertEqual((5, "running"), (seen["records_fetched"], seen["status"]))

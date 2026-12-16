@@ -203,3 +203,13 @@ class TestConnectorUi(DojoTestCase):
         connector = self.make()
         response = self.client.post(reverse("run_connector", args=[connector.pk]))
         self.assertEqual(302, response.status_code, "dispatching the task must not raise")
+
+    def test_run_history_reloads_itself_only_while_a_run_is_running(self):
+        connector = self.make()
+        ConnectorRun.objects.create(connector=connector, status="success", records_fetched=3)
+        url = reverse("connector_runs", args=[connector.pk])
+        self.assertNotContains(self.client.get(url), "window.location.reload")
+        ConnectorRun.objects.create(connector=connector, status="running", records_fetched=1500)
+        response = self.client.get(url)
+        self.assertContains(response, "window.location.reload")
+        self.assertContains(response, "1500")

@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 # Fetched records are spooled to disk past this size instead of held in memory.
 SPOOL_MAX_BYTES = 32 * 1024 * 1024
 MAX_ERROR_LENGTH = 2000
+# Report progress (database row and log line) after every this many fetched records.
+PROGRESS_EVERY = 500
 
 
 def build_client(connector: Connector):
@@ -41,8 +43,12 @@ def _claim(connector: Connector) -> bool:
     return bool(Connector.objects.filter(pk=connector.pk).filter(not_running).update(running_since=now))
 
 
-def _spool_records(client) -> tuple[tempfile.SpooledTemporaryFile, int]:
-    """Stream the vendor records into a JSON array without holding them all in memory."""
+def spool_records(client, on_progress=None) -> tuple[tempfile.SpooledTemporaryFile, int]:
+    """
+    Stream the vendor records into a JSON array without holding them all in memory.
+
+    ``on_progress(count)`` is called every PROGRESS_EVERY records and once more with the final count.
+    """
     spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_MAX_BYTES)  # noqa: SIM115 -- closed by the caller
     count = 0
     spool.write(b"[")
@@ -51,8 +57,12 @@ def _spool_records(client) -> tuple[tempfile.SpooledTemporaryFile, int]:
             spool.write(b",")
         spool.write(json.dumps(record).encode("utf-8"))
         count += 1
+        if on_progress and count % PROGRESS_EVERY == 0:
+            on_progress(count)
     spool.write(b"]")
     spool.seek(0)
+    if on_progress and count % PROGRESS_EVERY != 0:
+        on_progress(count)
     return spool, count
 
 
@@ -80,8 +90,15 @@ def run_connector(connector_id: int, *, force: bool = False) -> ConnectorRun | N
             raise ConnectorError(msg)
 
         client = build_client(connector)
-        spool, count = _spool_records(client)
+
+        def report_progress(fetched: int) -> None:
+            # Straight to the database, so the run history page shows it while the run is still going.
+            ConnectorRun.objects.filter(pk=run.pk).update(records_fetched=fetched)
+            logger.info("Connector %s (%s): %d records fetched", connector.pk, connector.label, fetched)
+
+        spool, count = spool_records(client, on_progress=report_progress)
         run.records_fetched = count
+        logger.info("Connector %s (%s): fetch finished with %d records, importing", connector.pk, connector.label, count)
 
         scan_file = SimpleUploadedFile("connector.json", spool.read(), content_type="application/json")
         common = {
