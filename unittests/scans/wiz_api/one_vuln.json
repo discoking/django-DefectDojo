@@ -1,0 +1,20 @@
+[
+  {
+    "_kind": "vulnerability",
+    "id": "11111111-aaaa-4bbb-8ccc-000000000001",
+    "name": "CVE-2024-0001",
+    "CVEDescription": "Example buffer overflow in libexample.",
+    "score": 8.1,
+    "hasExploit": true,
+    "hasCisaKevExploit": true,
+    "status": "OPEN",
+    "vendorSeverity": "HIGH",
+    "detectionMethod": "PACKAGE",
+    "version": "1.2.3",
+    "fixedVersion": "1.2.4",
+    "locationPath": "/usr/lib/libexample.so",
+    "link": "https://app.wiz.example.com/findings/1",
+    "firstDetectedAt": "2026-01-10T08:00:00Z",
+    "vulnerableAsset": {"id": "asset-1", "type": "VIRTUAL_MACHINE", "name": "web-01.example.com", "cloudPlatform": "AWS", "region": "us-east-1", "subscriptionName": "example-prod", "subscriptionExternalId": "123456789012"}
+  }
+]

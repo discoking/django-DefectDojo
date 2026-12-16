@@ -1110,6 +1110,13 @@ CELERY_TASK_CONTEXT_MANAGERS = [
 
 # Celery beat scheduled tasks
 CELERY_BEAT_SCHEDULE = {
+    "run-due-connectors": {
+        "task": "dojo.connectors.tasks.run_due_connectors",
+        "schedule": timedelta(minutes=15),
+        "options": {
+            "expires": int(60 * 15 * 1.2),
+        },
+    },
     "add-alerts": {
         "task": "dojo.notifications.tasks.add_alerts",
         "schedule": timedelta(hours=1),
@@ -1247,6 +1254,7 @@ HASHCODE_FIELDS_PER_SCANNER = {
     "Horusec Scan": ["title", "description", "file_path", "line"],
     "Mobsfscan Scan": ["title", "severity", "cwe", "file_path", "description"],
     "Tenable Scan": ["title", "severity", "vulnerability_ids", "cwe"],
+    "Tenable.io API Scan": ["title", "vuln_id_from_tool"],
     "Nexpose Scan": ["title", "severity", "vulnerability_ids", "cwe"],
     # possible improvement: in the scanner put the library name into file_path, then dedup on cwe + file_path + severity
     "NPM Audit Scan": ["title", "severity", "file_path", "vulnerability_ids", "cwe"],
@@ -1914,6 +1922,8 @@ DEDUPLICATION_ALGORITHM_PER_PARSER = {
     # The bearer fingerprint is not unique across multiple scans, so it shouldn't be used for deduplication (https://github.com/DefectDojo/django-DefectDojo/pull/12346#issuecomment-2841561634)
     "Bearer CLI": DEDUPE_ALGO_HASH_CODE,
     "Wiz Scan": DEDUPE_ALGO_UNIQUE_ID_FROM_TOOL_OR_HASH_CODE,
+    "Wiz API Scan": DEDUPE_ALGO_UNIQUE_ID_FROM_TOOL,
+    "Tenable.io API Scan": DEDUPE_ALGO_HASH_CODE,
     "Deepfence Threatmapper Report": DEDUPE_ALGO_HASH_CODE,
     "Kubescape JSON Importer": DEDUPE_ALGO_HASH_CODE,
     "Kiuwan SCA Scan": DEDUPE_ALGO_HASH_CODE,

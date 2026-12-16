@@ -403,6 +403,9 @@
                                 <a href="{% url 'system_settings' %}" class="block py-1.5 ps-12 pe-4 text-sm">{% trans "System Settings" %}</a>
                                 <a href="{% url 'celery_status' %}" class="block py-1.5 ps-12 pe-4 text-sm">{% trans "Celery Status" %}</a>
                             {% endif %}
+                            {% if "dojo.view_connector"|has_configuration_permission:request %}
+                                <a href="{% url 'connectors' %}" class="block py-1.5 ps-12 pe-4 text-sm">{% trans "API Connectors" %}</a>
+                            {% endif %}
                             {% if "dojo.view_cicdinfrastructure"|has_configuration_permission:request %}
                                 <a href="{% url 'cicd_infrastructure' %}" class="block py-1.5 pl-12 pr-4 text-sm">{% trans "CI/CD Infrastructure" %}</a>
                             {% endif %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+    {{ block.super }}
+    <h3>Runs of {{ conf.label }}</h3>
+    <p><a href="{% url 'connectors' %}">&larr; Back to API Connectors</a></p>
+    {% if runs %}
+        <div class="panel panel-default table-responsive">
+            <table class="tablesorter-bootstrap table table-condensed table-striped">
+                <thead>
+                <tr>
+                    <th>Started</th>
+                    <th>Finished</th>
+                    <th>Status</th>
+                    <th>Records fetched</th>
+                    <th>New</th>
+                    <th>Closed</th>
+                    <th>Reactivated</th>
+                    <th>Untouched</th>
+                    <th>Error</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for run in runs %}
+                    <tr>
+                        <td>{{ run.started|date:"Y-m-d H:i:s" }}</td>
+                        <td>{% if run.finished %}{{ run.finished|date:"Y-m-d H:i:s" }}{% endif %}</td>
+                        <td>
+                            {% if run.status == "success" %}<span class="label label-success">success</span>
+                            {% elif run.status == "failed" %}<span class="label label-danger">failed</span>
+                            {% else %}<span class="label label-info">{{ run.status }}</span>{% endif %}
+                        </td>
+                        <td>{{ run.records_fetched }}</td>
+                        <td>{{ run.new }}</td>
+                        <td>{{ run.closed }}</td>
+                        <td>{{ run.reactivated }}</td>
+                        <td>{{ run.untouched }}</td>
+                        <td>{{ run.error }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="small text-muted">Showing the latest {{ shown }} runs.</p>
+    {% else %}
+        <p class="text-center">This connector has not run yet.</p>
+    {% endif %}
+{% endblock %}

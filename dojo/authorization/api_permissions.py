@@ -22,6 +22,7 @@ from dojo.importers.auto_create_context import AutoCreateContextManager
 from dojo.location.models import Location
 from dojo.models import (
     CICDInfrastructure,
+    Connector,
     Development_Environment,
     Endpoint,
     Engagement,
@@ -1164,6 +1165,13 @@ class UserHasCICDInfrastructurePermission(BaseDjangoModelPermission):
         "PATCH": "change",
         "DELETE": "delete",
     }
+
+
+class UserHasConnectorPermission(BaseDjangoModelPermission):
+
+    """Connectors hold vendor credentials, so reads need the view permission too (no open reads)."""
+
+    django_model = Connector
 
 
 def raise_no_auto_create_import_validation_error(

@@ -1,0 +1,23 @@
+[
+  {
+    "asset": {"fqdn": "db-01.example.com"},
+    "plugin": {"id": 12345, "name": "Example Service Remote Code Execution", "cve": ["CVE-2024-1111"], "cvss3_base_score": 9.8},
+    "port": {"port": 8443, "protocol": "TCP"},
+    "severity": "critical",
+    "state": "OPEN",
+    "first_found": "2026-03-01T10:00:00Z"
+  },
+  {
+    "asset": {"ipv4": "192.0.2.20"},
+    "plugin": {"id": 777, "name": "SSL Certificate Expiry", "cve": null, "cvss3_vector": null},
+    "port": {"port": 0, "protocol": "TCP"},
+    "severity": "weird",
+    "state": "FIXED"
+  },
+  {
+    "asset": {},
+    "plugin": {"id": 999, "name": "Host Information"},
+    "severity": "info",
+    "state": "REOPENED"
+  }
+]

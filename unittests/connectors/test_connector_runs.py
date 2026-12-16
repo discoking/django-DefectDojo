@@ -1,0 +1,147 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.utils import timezone
+
+from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError
+from dojo.connectors.models import Connector, ConnectorRun
+from dojo.connectors.services import run_connector
+from dojo.connectors.tasks import run_due_connectors
+from dojo.models import Dojo_User, Engagement, Finding
+from unittests.dojo_test_case import DojoTestCase, versioned_fixtures
+
+
+def tenable_record(plugin_id, name="Plugin", host="h1.example.com", severity="high"):
+    return {
+        "asset": {"fqdn": host}, "plugin": {"id": plugin_id, "name": name},
+        "port": {"port": 443, "protocol": "TCP"}, "severity": severity, "state": "OPEN",
+    }
+
+
+class FakeClient(BaseConnectorClient):
+
+    """Replays whatever ``FakeClient.records`` holds; raises ``FakeClient.error`` when set."""
+
+    scan_type = "Tenable.io API Scan"
+    records: list = []
+    error: Exception | None = None
+
+    def __init__(self, **kwargs):
+        pass
+
+    def test_connection(self):
+        return "ok"
+
+    def iter_records(self):
+        yield from self.records
+        if self.error:
+            raise self.error
+
+
+@versioned_fixtures
+class TestConnectorRuns(DojoTestCase):
+    fixtures = ["dojo_testdata.json"]
+
+    def setUp(self):
+        FakeClient.records, FakeClient.error = [], None
+        self.user = Dojo_User.objects.get(username="admin")
+        self.connector = Connector(
+            label="prod", connector_type="tenable_io", engagement=Engagement.objects.first(), run_as=self.user,
+        )
+        self.connector.set_credentials({"access_key": "a", "secret_key": "b"})
+        self.connector.save()
+        patcher = patch("dojo.connectors.services.build_client", side_effect=lambda _connector: FakeClient())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_credentials_are_encrypted_at_rest_and_round_trip(self):
+        self.connector.refresh_from_db()
+        self.assertNotIn("secret_key", self.connector.credentials_encrypted)
+        self.assertNotIn('"b"', self.connector.credentials_encrypted)
+        self.assertEqual({"access_key": "a", "secret_key": "b"}, self.connector.get_credentials())
+
+    def test_first_run_imports_then_reimport_closes_what_disappeared(self):
+        FakeClient.records = [tenable_record(1), tenable_record(2)]
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_SUCCESS, run.status)
+        self.assertEqual((2, 2), (run.records_fetched, run.new))
+        self.connector.refresh_from_db()
+        self.assertIsNotNone(self.connector.test)
+        self.assertEqual("success", self.connector.last_status)
+        self.assertIsNone(self.connector.running_since)
+        self.assertEqual(2, Finding.objects.filter(test=self.connector.test, active=True).count())
+
+        FakeClient.records = [tenable_record(1)]
+        test_id = self.connector.test_id
+        run = run_connector(self.connector.pk)
+        self.assertEqual((0, 1), (run.new, run.closed))
+        self.connector.refresh_from_db()
+        self.assertEqual(test_id, self.connector.test_id, "the second run reuses the same Test")
+        self.assertEqual(1, Finding.objects.filter(test_id=test_id, active=True).count())
+        self.assertEqual(1, Finding.objects.filter(test_id=test_id, is_mitigated=True).count())
+
+    def test_vendor_failure_is_recorded_and_the_connector_is_released(self):
+        FakeClient.error = ConnectorError("Tenable.io export ended with status ERROR")
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_FAILED, run.status)
+        self.connector.refresh_from_db()
+        self.assertEqual("failed", self.connector.last_status)
+        self.assertIn("status ERROR", self.connector.last_error)
+        self.assertIsNone(self.connector.running_since)
+        self.assertIsNone(self.connector.test, "a failed first run creates no Test")
+
+    def test_unexpected_failure_hides_internal_details(self):
+        FakeClient.error = RuntimeError("password=hunter2")
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_FAILED, run.status)
+        self.assertNotIn("hunter2", run.error)
+
+    def test_failed_run_keeps_previous_findings_open(self):
+        FakeClient.records = [tenable_record(1)]
+        run_connector(self.connector.pk)
+        FakeClient.records, FakeClient.error = [], ConnectorError("boom")
+        run_connector(self.connector.pk)
+        self.connector.refresh_from_db()
+        self.assertEqual(1, Finding.objects.filter(test=self.connector.test, active=True).count(), "an outage must not close findings")
+
+    def test_connector_already_running_is_skipped(self):
+        Connector.objects.filter(pk=self.connector.pk).update(running_since=timezone.now())
+        self.assertIsNone(run_connector(self.connector.pk))
+        self.assertEqual(0, ConnectorRun.objects.count())
+
+    def test_stale_claim_is_taken_over(self):
+        Connector.objects.filter(pk=self.connector.pk).update(running_since=timezone.now() - timedelta(hours=7))
+        FakeClient.records = [tenable_record(1)]
+        self.assertEqual(ConnectorRun.STATUS_SUCCESS, run_connector(self.connector.pk).status)
+
+    def test_disabled_is_skipped_unless_forced(self):
+        Connector.objects.filter(pk=self.connector.pk).update(enabled=False)
+        self.assertIsNone(run_connector(self.connector.pk))
+        FakeClient.records = [tenable_record(1)]
+        self.assertIsNotNone(run_connector(self.connector.pk, force=True))
+
+    def test_no_run_as_user_fails_cleanly(self):
+        Connector.objects.filter(pk=self.connector.pk).update(run_as=None)
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_FAILED, run.status)
+        self.assertIn("No user", run.error)
+
+    def test_is_due(self):
+        now = timezone.now()
+        self.assertTrue(self.connector.is_due(now), "never run")
+        self.connector.last_run_at = now - timedelta(hours=23)
+        self.assertFalse(self.connector.is_due(now))
+        self.connector.last_run_at = now - timedelta(hours=25)
+        self.assertTrue(self.connector.is_due(now))
+        self.connector.enabled = False
+        self.assertFalse(self.connector.is_due(now))
+
+    def test_beat_queues_only_due_connectors(self):
+        not_due = Connector.objects.create(
+            label="recent", connector_type="wiz", engagement=self.connector.engagement, run_as=self.user,
+            last_run_at=timezone.now(),
+        )
+        with patch("dojo.connectors.tasks.run_connector_task.delay") as delay:
+            self.assertEqual(1, run_due_connectors())
+        delay.assert_called_once_with(self.connector.pk)
+        self.assertNotEqual(not_due.pk, self.connector.pk)

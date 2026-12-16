@@ -37,6 +37,8 @@ from dojo.benchmark.ui.urls import urlpatterns as benchmark_urls
 from dojo.cicd_infrastructure.api.urls import add_cicd_infrastructure_urls
 from dojo.cicd_infrastructure.ui.urls import urlpatterns as cicd_infrastructure_urls
 from dojo.components.urls import urlpatterns as component_urls
+from dojo.connectors.api.urls import add_connector_urls
+from dojo.connectors.ui.urls import urlpatterns as connector_urls
 from dojo.decorators import dojo_ratelimit
 from dojo.development_environment.api.urls import add_development_environment_urls
 from dojo.development_environment.ui.urls import urlpatterns as dev_env_urls
@@ -157,6 +159,7 @@ v2_api.register(r"celery", CeleryViewSet, basename="celery")
 # V3
 add_asset_urls(v2_api)
 add_cicd_infrastructure_urls(v2_api)
+add_connector_urls(v2_api)
 add_organization_urls(v2_api)
 
 ur = []
@@ -177,6 +180,7 @@ ur += user_urls
 ur += jira_urls
 ur += github_urls
 ur += cicd_infrastructure_urls
+ur += connector_urls
 ur += sla_urls
 ur += system_settings_urls
 ur += notifications_urls

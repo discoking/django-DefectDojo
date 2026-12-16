@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+    {{ block.super }}
+    <h3>Add API Connector</h3>
+    <p>A connector pulls findings from a vendor API on a schedule. Credentials are stored encrypted and are never shown again.</p>
+    {% include "dojo/connector_form_body.html" %}
+{% endblock %}

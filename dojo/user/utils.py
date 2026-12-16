@@ -16,6 +16,8 @@ class Permission_Helper:
     def display_name(self):
         if self.name == "cicdinfrastructure":
             return "CI/CD Infrastructure"
+        if self.name == "connector":
+            return "API Connectors"
         if self.name == "bannerconf":
             return "Login Banner"
         if self.name == "github conf":
@@ -95,6 +97,7 @@ def get_configuration_permissions_fields(*, include_disabled=False):
     rules_permissions = []
     return [
         Permission_Helper(name="cicdinfrastructure", app="dojo", view=True, add=True, change=True, delete=True),
+        Permission_Helper(name="connector", app="dojo", view=True, add=True, change=True, delete=True),
         Permission_Helper(name="development environment", app="dojo", add=True, change=True, delete=True),
         Permission_Helper(name="finding template", app="dojo", view=True, add=True, change=True, delete=True),
         *github_permissions,

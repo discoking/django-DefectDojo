@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+    {{ block.super }}
+    <h3>Delete API Connector</h3>
+    <p>Are you sure you want to delete <b>{{ conf.label }}</b>?</p>
+    <p>The stored credentials and the run history are deleted. The Test and findings already imported are kept.</p>
+    <form method="post">{% csrf_token %}
+        <div class="form-group">
+            <a href="{% url 'connectors' %}" class="btn btn-default">Cancel</a>
+            <input class="btn btn-danger" type="submit" value="Delete"/>
+        </div>
+    </form>
+{% endblock %}

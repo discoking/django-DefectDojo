@@ -1,0 +1,44 @@
+[
+  {
+    "_kind": "vulnerability",
+    "id": "11111111-aaaa-4bbb-8ccc-000000000001",
+    "name": "CVE-2024-0001",
+    "CVEDescription": "Example buffer overflow in libexample.",
+    "score": 8.1,
+    "hasCisaKevExploit": true,
+    "status": "OPEN",
+    "vendorSeverity": "HIGH",
+    "version": "1.2.3",
+    "fixedVersion": "1.2.4",
+    "firstDetectedAt": "2026-01-10T08:00:00Z",
+    "vulnerableAsset": {"name": "web-01.example.com", "type": "VIRTUAL_MACHINE", "cloudPlatform": "AWS", "region": "us-east-1"}
+  },
+  {
+    "_kind": "vulnerability",
+    "id": "11111111-aaaa-4bbb-8ccc-000000000002",
+    "name": "CVE-2024-0002",
+    "status": "RESOLVED",
+    "vendorSeverity": "SOMETHING_NEW",
+    "vulnerableAsset": null
+  },
+  {
+    "_kind": "issue",
+    "id": "22222222-aaaa-4bbb-8ccc-000000000001",
+    "type": "TOXIC_COMBINATION",
+    "status": "OPEN",
+    "severity": "CRITICAL",
+    "createdAt": "2026-02-01T00:00:00Z",
+    "sourceRule": {"__typename": "Control", "id": "rule-1", "name": "Publicly exposed storage bucket", "description": "The bucket allows anonymous reads.", "resolutionRecommendation": "Block public access on the bucket."},
+    "entitySnapshot": {"id": "e-1", "type": "BUCKET", "name": "example-bucket", "cloudPlatform": "AWS", "region": "eu-west-1"},
+    "projects": [{"id": "p-1", "name": "Payments"}]
+  },
+  {
+    "_kind": "issue",
+    "id": "22222222-aaaa-4bbb-8ccc-000000000002",
+    "status": "IN_PROGRESS",
+    "severity": "INFORMATIONAL",
+    "sourceRule": null,
+    "entitySnapshot": null,
+    "projects": null
+  }
+]

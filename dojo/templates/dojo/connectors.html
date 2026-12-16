@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% load navigation_tags %}
+{% load authorization_tags %}
+{% block content %}
+    {{ block.super }}
+    <div class="row">
+        <div class="col-md-12">
+            <div class="panel panel-default">
+                <div class="panel-heading tight">
+                    <h3 class="has-filters">
+                        <i class="fa-solid fa-plug dd-card-icon" aria-hidden="true"></i>API Connectors
+                        {% if "dojo.add_connector"|has_configuration_permission:request %}
+                            <a href="{% url 'add_connector' %}" class="btn btn-primary pull-right">
+                                <i class="fa-solid fa-plus"></i> Add API Connector
+                            </a>
+                        {% endif %}
+                    </h3>
+                </div>
+            </div>
+            {% if confs %}
+                <div class="panel panel-default table-responsive">
+                    <table id="connectors" class="tablesorter-bootstrap table table-condensed table-striped">
+                        <thead>
+                        <tr>
+                            <th>Label</th>
+                            <th>Vendor</th>
+                            <th>Engagement</th>
+                            <th>Schedule</th>
+                            <th>Last run</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        {% for conf in confs %}
+                            <tr>
+                                <td>
+                                    {% if "dojo.change_connector"|has_configuration_permission:request %}
+                                        <a href="{% url 'edit_connector' conf.id %}"><b>{{ conf.label }}</b></a>
+                                    {% else %}
+                                        {{ conf.label }}
+                                    {% endif %}
+                                    {% if not conf.enabled %}<span class="label label-default">disabled</span>{% endif %}
+                                </td>
+                                <td>{{ conf.get_connector_type_display }}</td>
+                                <td>{{ conf.engagement.product.name }} / {{ conf.engagement.name }}</td>
+                                <td>Every {{ conf.schedule_hours }} hours</td>
+                                <td>{% if conf.last_run_at %}{{ conf.last_run_at|date:"Y-m-d H:i" }}{% else %}never{% endif %}</td>
+                                <td>
+                                    {% if conf.running_since %}
+                                        <span class="label label-info">running</span>
+                                    {% elif conf.last_status == "success" %}
+                                        <span class="label label-success">success</span>
+                                    {% elif conf.last_status == "failed" %}
+                                        <span class="label label-danger">failed</span>
+                                        <div class="small text-danger">{{ conf.last_error|truncatechars:160 }}</div>
+                                    {% else %}
+                                        <span class="label label-default">not run yet</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if conf.test_id %}
+                                        <a href="{% url 'view_test' conf.test_id %}" class="btn btn-xs" title="View the Test">
+                                            <i class="fa-solid fa-bug"></i>
+                                        </a>
+                                    {% endif %}
+                                    <a href="{% url 'connector_runs' conf.id %}" class="btn btn-xs" title="Run history">
+                                        <i class="fa-solid fa-clock-rotate-left"></i>
+                                    </a>
+                                    {% if "dojo.change_connector"|has_configuration_permission:request %}
+                                        <form method="post" action="{% url 'test_connector' conf.id %}" style="display:inline">{% csrf_token %}
+                                            <button type="submit" class="btn btn-xs" title="Test the connection">
+                                                <i class="fa-solid fa-plug-circle-check"></i>
+                                            </button>
+                                        </form>
+                                        <form method="post" action="{% url 'run_connector' conf.id %}" style="display:inline">{% csrf_token %}
+                                            <button type="submit" class="btn btn-xs" title="Run now">
+                                                <i class="fa-solid fa-play"></i>
+                                            </button>
+                                        </form>
+                                    {% endif %}
+                                    {% if "dojo.delete_connector"|has_configuration_permission:request %}
+                                        <a href="{% url 'delete_connector' conf.id %}" class="btn btn-xs" title="Delete">
+                                            <i class="fa-solid fa-trash"></i>
+                                        </a>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="text-center">No API connectors found.</p>
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

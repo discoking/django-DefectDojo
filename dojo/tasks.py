@@ -322,6 +322,7 @@ def celery_status():
     return True
 
 
+from dojo.connectors.tasks import run_connector_task, run_due_connectors  # noqa: E402, F401 -- register with Celery
 from dojo.notifications.tasks import async_sla_compute_and_notify_task  # noqa: E402, F401  -- backward compat
 
 

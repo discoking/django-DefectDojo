@@ -1,0 +1,159 @@
+from unittest import TestCase
+from unittest.mock import MagicMock, patch
+
+import requests
+
+from dojo.connectors.clients.base import ConnectorError
+from dojo.connectors.clients.tenable_io import TenableIOClient
+from dojo.connectors.clients.wiz import WizClient
+
+
+def response(status=200, payload=None, headers=None):
+    r = MagicMock(spec=requests.Response)
+    r.status_code = status
+    r.ok = status < 400
+    r.headers = headers or {}
+    r.json.return_value = payload if payload is not None else {}
+    return r
+
+
+def session_returning(*responses):
+    session = MagicMock()
+    session.request.side_effect = list(responses)
+    return session
+
+
+class TestBaseClientRules(TestCase):
+    def test_missing_credentials_rejected(self):
+        with self.assertRaisesRegex(ConnectorError, "access_key"):
+            TenableIOClient(base_url="", credentials={"secret_key": "x"})
+
+    def test_plain_http_rejected(self):
+        with self.assertRaisesRegex(ConnectorError, "https"):
+            TenableIOClient(base_url="http://example.com", credentials={"access_key": "a", "secret_key": "b"})
+
+    @patch("dojo.connectors.clients.base.time.sleep")
+    def test_retries_then_gives_up_without_leaking_secrets(self, sleep):
+        session = session_returning(*[response(503)] * 5)
+        client = TenableIOClient(base_url="", credentials={"access_key": "AKEY", "secret_key": "SKEY"}, session=session)
+        with self.assertRaises(ConnectorError) as ctx:
+            client.test_connection()
+        self.assertEqual(5, session.request.call_count)
+        self.assertNotIn("SKEY", str(ctx.exception))
+        self.assertTrue(sleep.called)
+
+    @patch("dojo.connectors.clients.base.time.sleep")
+    def test_rate_limit_honours_retry_after(self, sleep):
+        session = session_returning(response(429, headers={"Retry-After": "7"}), response(200, {"exports": []}))
+        client = TenableIOClient(base_url="", credentials={"access_key": "a", "secret_key": "b"}, session=session)
+        client.test_connection()
+        sleep.assert_called_once_with(7.0)
+
+    def test_rejected_credentials_do_not_retry(self):
+        session = session_returning(response(401))
+        client = TenableIOClient(base_url="", credentials={"access_key": "a", "secret_key": "b"}, session=session)
+        with self.assertRaisesRegex(ConnectorError, "rejected the credentials"):
+            client.test_connection()
+        self.assertEqual(1, session.request.call_count)
+
+
+class TestTenableIOClient(TestCase):
+    def make(self, *responses, **config):
+        session = session_returning(*responses)
+        client = TenableIOClient(base_url="", credentials={"access_key": "a", "secret_key": "b"}, config=config, session=session)
+        client.poll_interval = 0
+        return client, session
+
+    def test_export_flow(self):
+        client, session = self.make(
+            response(200, {"export_uuid": "u1"}),
+            response(200, {"status": "PROCESSING"}),
+            response(200, {"status": "FINISHED", "chunks_available": [1, 2]}),
+            response(200, [{"plugin": {"id": 1}}]),
+            response(200, [{"plugin": {"id": 2}}, {"plugin": {"id": 3}}]),
+            severities=["High", "bogus"],
+        )
+        with patch("dojo.connectors.clients.tenable_io.time.sleep"):
+            records = list(client.iter_records())
+        self.assertEqual([1, 2, 3], [r["plugin"]["id"] for r in records])
+        post = session.request.call_args_list[0]
+        self.assertEqual("POST", post.args[0])
+        self.assertEqual({"state": ["OPEN", "REOPENED"], "severity": ["high"]}, post.kwargs["json"]["filters"])
+        self.assertIn("accessKey=a;secretKey=b;", post.kwargs["headers"]["X-ApiKeys"])
+
+    def test_failed_export_raises(self):
+        client, _ = self.make(response(200, {"export_uuid": "u1"}), response(200, {"status": "ERROR"}))
+        with self.assertRaisesRegex(ConnectorError, "ERROR"):
+            list(client.iter_records())
+
+    def test_timeout_raises(self):
+        client, _ = self.make(response(200, {"export_uuid": "u1"}), response(200, {"status": "QUEUED"}))
+        client.export_timeout = -1
+        with self.assertRaisesRegex(ConnectorError, "Timed out"):
+            list(client.iter_records())
+
+    def test_non_list_chunk_raises(self):
+        client, _ = self.make(
+            response(200, {"export_uuid": "u1"}), response(200, {"status": "FINISHED", "chunks_available": [1]}), response(200, {"oops": 1}),
+        )
+        with self.assertRaisesRegex(ConnectorError, "not a list"):
+            list(client.iter_records())
+
+
+class TestWizClient(TestCase):
+    def make(self, *responses, **config):
+        session = session_returning(*responses)
+        client = WizClient(base_url="", credentials={"client_id": "id", "client_secret": "SECRET"}, config=config, session=session)
+        return client, session
+
+    def page(self, root, nodes, cursor=None):
+        return response(200, {"data": {root: {"nodes": nodes, "pageInfo": {"hasNextPage": bool(cursor), "endCursor": cursor}}}})
+
+    def test_pagination_and_kinds(self):
+        client, session = self.make(
+            response(200, {"access_token": "tok"}),
+            self.page("issues", [{"id": "i1"}], cursor="c1"),
+            self.page("issues", [{"id": "i2"}]),
+            self.page("vulnerabilityFindings", [{"id": "v1"}]),
+        )
+        records = list(client.iter_records())
+        self.assertEqual([("issue", "i1"), ("issue", "i2"), ("vulnerability", "v1")], [(r["_kind"], r["id"]) for r in records])
+        calls = session.request.call_args_list
+        self.assertEqual("https://auth.app.wiz.io/oauth/token", calls[0].args[1])
+        self.assertEqual("Bearer tok", calls[1].kwargs["headers"]["Authorization"])
+        self.assertEqual("c1", calls[2].kwargs["json"]["variables"]["after"])
+
+    def test_dataset_selection_and_project_filter(self):
+        client, session = self.make(
+            response(200, {"access_token": "tok"}), self.page("vulnerabilityFindings", []),
+            datasets=["vulnerabilities"], project_id="proj-1",
+        )
+        self.assertEqual([], list(client.iter_records()))
+        variables = session.request.call_args_list[1].kwargs["json"]["variables"]
+        self.assertEqual({"status": ["OPEN"], "projectId": "proj-1"}, variables["filterBy"])
+
+    def test_unknown_dataset_rejected(self):
+        client, _ = self.make(response(200, {"access_token": "tok"}), datasets=["nope"])
+        with self.assertRaisesRegex(ConnectorError, "Unknown Wiz datasets"):
+            list(client.iter_records())
+
+    def test_graphql_error_surfaced(self):
+        client, _ = self.make(response(200, {"access_token": "tok"}), response(200, {"errors": [{"message": "Cannot query field x"}]}))
+        with self.assertRaisesRegex(ConnectorError, "Cannot query field x"):
+            list(client.iter_records())
+
+    def test_missing_token_raises(self):
+        client, _ = self.make(response(200, {}))
+        with self.assertRaisesRegex(ConnectorError, "no access token"):
+            client.test_connection()
+
+    def test_auth_url_must_be_https(self):
+        client, _ = self.make(auth_url="http://evil.example.com")
+        with self.assertRaisesRegex(ConnectorError, "https"):
+            client.test_connection()
+
+    def test_secret_never_in_errors(self):
+        client, _ = self.make(response(401))
+        with self.assertRaises(ConnectorError) as ctx:
+            client.test_connection()
+        self.assertNotIn("SECRET", str(ctx.exception))

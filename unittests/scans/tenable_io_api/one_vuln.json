@@ -1,0 +1,22 @@
+[
+  {
+    "asset": {"uuid": "0a1b2c3d-0000-4000-8000-000000000001", "hostname": "db-01", "fqdn": "db-01.example.com", "ipv4": "192.0.2.10"},
+    "plugin": {
+      "id": 12345,
+      "name": "Example Service Remote Code Execution",
+      "synopsis": "The remote service is vulnerable.",
+      "description": "A flaw allows remote code execution.",
+      "solution": "Upgrade to version 2.0.",
+      "cve": ["CVE-2024-1111", "CVE-2024-2222"],
+      "cvss3_base_score": 9.8,
+      "cvss3_vector": {"raw": "AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},
+      "see_also": ["https://example.com/advisory"]
+    },
+    "port": {"port": 8443, "protocol": "TCP", "service": "www"},
+    "output": "Version 1.9 detected.",
+    "severity": "critical",
+    "state": "OPEN",
+    "first_found": "2026-03-01T10:00:00Z",
+    "vpr": {"score": 9.2}
+  }
+]

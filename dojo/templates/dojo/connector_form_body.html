@@ -1,0 +1,27 @@
+<form class="form-horizontal" method="post" id="connector-form">{% csrf_token %}
+    {% include "dojo/form_fields.html" with form=form %}
+    <div class="form-group">
+        <div class="col-sm-offset-2 col-sm-10">
+            <input class="btn btn-primary" type="submit" value="Submit"/>
+            <a href="{% url 'connectors' %}" class="btn btn-default">Cancel</a>
+        </div>
+    </div>
+</form>
+<script type="text/javascript">
+    // Show only the fields of the selected vendor (wiz_* or tenable_* fields).
+    (function () {
+        var typeField = document.getElementById("id_connector_type");
+        var vendorPrefix = {"wiz": "wiz_", "tenable_io": "tenable_"};
+        function sync() {
+            var selected = typeField.value;
+            document.querySelectorAll("#connector-form [name^='wiz_'], #connector-form [name^='tenable_']").forEach(function (input) {
+                var group = input.closest(".form-group");
+                if (!group) { return; }
+                var show = selected && input.name.indexOf(vendorPrefix[selected]) === 0;
+                group.style.display = show ? "" : "none";
+            });
+        }
+        typeField.addEventListener("change", sync);
+        sync();
+    })();
+</script>
