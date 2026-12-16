@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT = (10, 120)  # connect, read (seconds)
 MAX_ATTEMPTS = 5
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+MAX_DETAIL_LENGTH = 500
 
 
 class ConnectorError(Exception):
@@ -95,9 +96,30 @@ class BaseConnectorClient(ABC):
             msg = f"{what}: the vendor rejected the credentials (HTTP {response.status_code})"
             raise ConnectorError(msg)
         if not response.ok:
-            msg = f"{what}: HTTP {response.status_code}"
+            detail = BaseConnectorClient._error_detail(response)
+            msg = f"{what}: HTTP {response.status_code}" + (f" ({detail})" if detail else "")
             raise ConnectorError(msg)
         return response
+
+    @staticmethod
+    def _error_detail(response: requests.Response) -> str:
+        """
+        The vendor's own explanation of a failed request, when its body is JSON with one.
+
+        Wiz answers an invalid GraphQL query with HTTP 400 and ``{"errors": [{"message": ...}]}``, and
+        its OAuth endpoint with ``{"error_description": ...}``. Only those message fields are read, never
+        the raw body, and the text is cut short.
+        """
+        try:
+            body = response.json()
+        except ValueError:
+            return ""
+        if not isinstance(body, dict):
+            return ""
+        errors = body.get("errors")
+        messages = [str(e["message"]) for e in (errors if isinstance(errors, list) else []) if isinstance(e, dict) and e.get("message")]
+        messages.extend(body[key] for key in ("error_description", "message", "error") if isinstance(body.get(key), str))
+        return "; ".join(messages[:3])[:MAX_DETAIL_LENGTH]
 
     @staticmethod
     def _json(response: requests.Response, what: str) -> Any:

@@ -157,3 +157,42 @@ class TestWizClient(TestCase):
         with self.assertRaises(ConnectorError) as ctx:
             client.test_connection()
         self.assertNotIn("SECRET", str(ctx.exception))
+
+
+class TestVendorErrorDetail(TestCase):
+    def wiz(self, *responses):
+        return WizClient(base_url="", credentials={"client_id": "id", "client_secret": "SECRET"}, session=session_returning(*responses))
+
+    def test_graphql_400_shows_the_vendors_message(self):
+        client = self.wiz(response(200, {"access_token": "tok"}), response(400, {"errors": [{"message": 'Cannot query field "foo" on type "Issue".'}]}))
+        with self.assertRaises(ConnectorError) as ctx:
+            list(client.iter_records())
+        self.assertIn("HTTP 400", str(ctx.exception))
+        self.assertIn('Cannot query field "foo"', str(ctx.exception))
+        self.assertIn("Wiz issues query", str(ctx.exception))
+
+    def test_oauth_400_shows_error_description_but_never_the_secret(self):
+        client = self.wiz(response(400, {"error": "invalid_request", "error_description": "audience is not valid"}))
+        with self.assertRaises(ConnectorError) as ctx:
+            client.test_connection()
+        self.assertIn("audience is not valid", str(ctx.exception))
+        self.assertNotIn("SECRET", str(ctx.exception))
+
+    def test_non_json_or_odd_bodies_give_just_the_status(self):
+        for body in (None, ["a list"], {"errors": "not a list of dicts"}):
+            with self.subTest(body=body):
+                bad = response(400)
+                if body is None:
+                    bad.json.side_effect = ValueError
+                else:
+                    bad.json.return_value = body
+                client = self.wiz(response(200, {"access_token": "tok"}), bad)
+                with self.assertRaises(ConnectorError) as ctx:
+                    list(client.iter_records())
+                self.assertTrue(str(ctx.exception).endswith("HTTP 400"), str(ctx.exception))
+
+    def test_long_detail_is_truncated(self):
+        client = self.wiz(response(200, {"access_token": "tok"}), response(400, {"errors": [{"message": "x" * 5000}]}))
+        with self.assertRaises(ConnectorError) as ctx:
+            list(client.iter_records())
+        self.assertLess(len(str(ctx.exception)), 700)
