@@ -13,6 +13,7 @@ from dojo.connectors.models import Connector, ConnectorRun
 from dojo.connectors.services import test_connector
 from dojo.connectors.tasks import run_connector_task
 from dojo.connectors.ui.forms import ConnectorForm
+from dojo.models import Engagement
 from dojo.utils import add_breadcrumb
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,7 @@ def new_connector(request):
     else:
         form = ConnectorForm(initial={"run_as": request.user.pk, "environment": "Production"})
     add_breadcrumb(title=_("New API Connector"), top_level=False, request=request)
-    return render(request, "dojo/new_connector.html", {"form": form})
+    return render(request, "dojo/new_connector.html", {"form": form, "no_engagements": not Engagement.objects.exists()})
 
 
 def edit_connector(request, cid):
@@ -53,7 +54,7 @@ def edit_connector(request, cid):
     else:
         form = ConnectorForm(instance=conf)
     add_breadcrumb(title=_("Edit API Connector"), top_level=False, request=request)
-    return render(request, "dojo/edit_connector.html", {"form": form, "conf": conf})
+    return render(request, "dojo/edit_connector.html", {"form": form, "conf": conf, "no_engagements": not Engagement.objects.exists()})
 
 
 def delete_connector(request, cid):

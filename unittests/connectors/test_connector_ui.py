@@ -186,3 +186,14 @@ class TestConnectorUi(DojoTestCase):
         self.assertNotContains(response, f'href="{reverse("delete_connector", args=[connector.pk])}"')
         self.assertContains(response, f'href="{reverse("connector_runs", args=[connector.pk])}"')
         self.assertEqual(400, client.post(reverse("run_connector", args=[connector.pk])).status_code, "denied (the HTML 403 handler answers 400)")
+
+    def test_notice_when_no_engagements_exist(self):
+        for url in (reverse("add_connector"),):
+            with self.subTest(url=url):
+                self.assertNotContains(self.client.get(url), "connector-no-engagements", msg_prefix="engagements exist in the fixture")
+        Engagement.objects.all().delete()
+        response = self.client.get(reverse("add_connector"))
+        self.assertContains(response, "connector-no-engagements")
+        self.assertContains(response, "There are no engagements yet.")
+        self.assertContains(response, reverse("product"))
+        self.assertNotContains(self.client.get(reverse("connectors")), "connector-no-engagements")

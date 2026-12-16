@@ -1,3 +1,13 @@
+{% if no_engagements %}
+    <div class="alert alert-warning" role="alert" id="connector-no-engagements">
+        <b>There are no engagements yet.</b> A connector imports into an engagement, so create one first:
+        <div style="margin-top:6px">
+            1. Create an Asset (and an Organization if asked) under <a href="{% url 'product' %}">Assets</a>.<br>
+            2. Open the Asset and add an engagement from its Engagements tab.<br>
+            3. Come back to this page and pick it in the Engagement field.
+        </div>
+    </div>
+{% endif %}
 <form class="form-horizontal" method="post" id="connector-form">{% csrf_token %}
     {% include "dojo/form_fields.html" with form=form %}
     <div class="form-group">
