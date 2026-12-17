@@ -226,3 +226,60 @@ class TestVendorErrorDetail(TestCase):
         with self.assertRaises(ConnectorError) as ctx:
             list(client.iter_records())
         self.assertLess(len(str(ctx.exception)), 700)
+
+
+@patch("dojo.connectors.clients.wiz.time.sleep")
+class TestWizTransientErrors(TestCase):
+    def make(self, *responses):
+        session = session_returning(*responses)
+        return WizClient(base_url="", credentials={"client_id": "id", "client_secret": "SECRET"}, config={"datasets": ["issues"]}, session=session), session
+
+    @staticmethod
+    def ok(nodes, next_cursor=None):
+        info = {"hasNextPage": bool(next_cursor), "endCursor": next_cursor}
+        return response(200, {"data": {"issues": {"nodes": nodes, "pageInfo": info}}})
+
+    @staticmethod
+    def internal_error():
+        return response(200, {"errors": [{"message": "internal server error"}]})
+
+    @staticmethod
+    def sent(session):
+        return [c.kwargs["json"]["variables"] for c in session.request.call_args_list[1:]]
+
+    def test_a_transient_error_mid_pagination_is_retried_on_the_same_cursor(self, sleep):
+        client, session = self.make(
+            response(200, {"access_token": "tok"}),
+            self.ok([{"id": "1"}], next_cursor="c1"),
+            self.internal_error(),
+            self.ok([{"id": "2"}]),
+        )
+        records = list(client.iter_records())
+        self.assertEqual(["1", "2"], [r["id"] for r in records], "the first page is kept and the second is fetched after the retry")
+        variables = self.sent(session)
+        self.assertEqual(["c1", "c1"], [v["after"] for v in variables[1:]], "the retry reuses the cursor")
+        self.assertTrue(sleep.called)
+
+    def test_page_size_is_halved_when_wiz_keeps_failing(self, sleep):
+        client, session = self.make(
+            response(200, {"access_token": "tok"}),
+            self.internal_error(), self.internal_error(), self.internal_error(), self.ok([{"id": "1"}]),
+        )
+        list(client.iter_records())
+        self.assertEqual([500, 500, 250, 125], [v["first"] for v in self.sent(session)])
+
+    def test_gives_up_after_the_attempts_with_a_clear_message(self, sleep):
+        from dojo.connectors.clients.wiz import PAGE_ATTEMPTS  # noqa: PLC0415
+        client, session = self.make(response(200, {"access_token": "tok"}), *[self.internal_error() for _ in range(PAGE_ATTEMPTS)])
+        with self.assertRaises(ConnectorError) as ctx:
+            list(client.iter_records())
+        self.assertIn(f"kept failing after {PAGE_ATTEMPTS} attempts", str(ctx.exception))
+        self.assertIn("internal server error", str(ctx.exception))
+        self.assertEqual(PAGE_ATTEMPTS, len(self.sent(session)))
+
+    def test_a_schema_error_is_not_retried(self, sleep):
+        client, session = self.make(response(200, {"access_token": "tok"}), response(200, {"errors": [{"message": 'Cannot query field "x" on type "Issue".'}]}))
+        with self.assertRaises(ConnectorError):
+            list(client.iter_records())
+        self.assertEqual(1, len(self.sent(session)))
+        sleep.assert_not_called()

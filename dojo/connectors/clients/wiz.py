@@ -6,6 +6,8 @@ by tenant and API version, so a schema error from Wiz is surfaced verbatim to th
 """
 from __future__ import annotations
 
+import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError
@@ -13,8 +15,22 @@ from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+logger = logging.getLogger(__name__)
+
 PAGE_SIZE = 500
+MIN_PAGE_SIZE = 25
+PAGE_ATTEMPTS = 6  # per page; from the third failed attempt on, the page size is halved each time
 DATASETS = ("issues", "vulnerabilities")
+# Wiz reports some server-side failures inside an HTTP 200 GraphQL response, so the status-code retry in
+# the base client never sees them. These are worth retrying; anything else (an unknown field, missing
+# permission) is a real error and fails straight away.
+TRANSIENT_ERROR_MARKERS = ("internal server error", "internal_server_error", "timeout", "timed out", "temporarily unavailable", "rate limit", "rate_limit", "too many requests", "service unavailable")
+
+
+class TransientWizError(ConnectorError):
+
+    """Wiz failed on its side in a way that is likely to pass on a retry."""
+
 
 ISSUES_QUERY = """
 query Issues($first: Int, $after: String, $filterBy: IssueFilters) {
@@ -95,8 +111,35 @@ class WizClient(BaseConnectorClient):
         if data.get("errors"):
             first = data["errors"][0].get("message", "unknown error")
             msg = f"{what}: Wiz returned an error: {first}"
+            errors_text = " ".join(f"{e.get('message', '')} {(e.get('extensions') or {}).get('code', '')}" for e in data["errors"] if isinstance(e, dict)).lower()
+            if any(marker in errors_text for marker in TRANSIENT_ERROR_MARKERS):
+                raise TransientWizError(msg)
             raise ConnectorError(msg)
         return data.get("data") or {}
+
+    def _graphql_page(self, token: str, query: str, variables: dict[str, Any], what: str) -> tuple[dict[str, Any], int]:
+        """
+        Fetch one page, retrying transient Wiz errors on the same cursor.
+
+        A big tenant means hundreds of pages and a run of an hour or more, so one hiccup must not throw
+        the whole fetch away. From the third failed attempt the page size is halved: smaller pages are
+        cheaper for Wiz to build. Returns the data and the page size that worked.
+        """
+        size = variables["first"]
+        for attempt in range(1, PAGE_ATTEMPTS + 1):
+            try:
+                return self._graphql(token, query, {**variables, "first": size}, what), size
+            except TransientWizError as exc:
+                if attempt == PAGE_ATTEMPTS:
+                    msg = f"{what} kept failing after {PAGE_ATTEMPTS} attempts (page size {size}): {exc}"
+                    raise ConnectorError(msg) from None
+                if attempt >= 2:
+                    size = max(MIN_PAGE_SIZE, size // 2)
+                delay = min(2 ** attempt * 5, 120)
+                logger.warning("%s: transient Wiz error (attempt %d/%d), retrying in %ds with page size %d: %s", what, attempt, PAGE_ATTEMPTS, delay, size, exc)
+                time.sleep(delay)
+        msg = f"{what} failed"  # unreachable: the loop returns or raises
+        raise ConnectorError(msg)
 
     def test_connection(self) -> str:
         """
@@ -129,8 +172,9 @@ class WizClient(BaseConnectorClient):
             if self.config.get("project_id"):
                 filter_by["projectId"] = [self.config["project_id"]] if dataset == "issues" else self.config["project_id"]
             after = None
+            page_size = PAGE_SIZE
             while True:
-                data = self._graphql(token, query, {"first": PAGE_SIZE, "after": after, "filterBy": filter_by}, f"Wiz {dataset} query")
+                data, page_size = self._graphql_page(token, query, {"first": page_size, "after": after, "filterBy": filter_by}, f"Wiz {dataset} query")
                 page = data.get(root) or {}
                 for node in page.get("nodes") or []:
                     yield {"_kind": kind, **node}
