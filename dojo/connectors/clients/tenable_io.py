@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
-from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError
+from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError, severities_from
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -36,10 +36,18 @@ class TenableIOClient(BaseConnectorClient):
         count = len(data.get("exports", [])) if isinstance(data, dict) else 0
         return f"Connected to Tenable.io ({count} recent exports visible)"
 
+    def record_key(self, record: dict[str, Any]) -> str:
+        asset, plugin, port = record.get("asset") or {}, record.get("plugin") or {}, record.get("port") or {}
+        host = asset.get("uuid") or asset.get("fqdn") or asset.get("ipv4") or asset.get("ipv6") or ""
+        return "|".join(str(part) for part in (host, plugin.get("id", ""), port.get("port", ""), str(port.get("protocol") or "").lower()))
+
     def _export_filters(self) -> dict[str, Any]:
         # Only open findings are exported: reimport closes whatever is no longer reported.
         filters: dict[str, Any] = {"state": ["OPEN", "REOPENED"]}
         severities = [s.lower() for s in self.config.get("severities", []) if str(s).lower() in SEVERITIES]
+        minimum = self.config.get("minimum_severity") or "Info"
+        if not severities and minimum != "Info":
+            severities = [s.lower() for s in severities_from(minimum)]
         if severities:
             filters["severity"] = severities
         return filters

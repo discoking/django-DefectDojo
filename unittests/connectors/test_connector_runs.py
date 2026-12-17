@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError
 from dojo.connectors.models import Connector, ConnectorRun
-from dojo.connectors.services import run_connector, spool_records
+from dojo.connectors.services import run_connector, split_into_batches, spool_records
 from dojo.connectors.tasks import run_due_connectors
 from dojo.models import Dojo_User, Engagement, Finding
 from unittests.dojo_test_case import DojoTestCase, versioned_fixtures
@@ -187,3 +187,124 @@ class TestConnectorRuns(DojoTestCase):
         with patch("dojo.importers.services.import_scan", side_effect=spy_import):
             run_connector(self.connector.pk)
         self.assertEqual((5, "running"), (seen["records_fetched"], seen["status"]))
+
+
+@versioned_fixtures
+class TestBatchedRuns(DojoTestCase):
+    fixtures = ["dojo_testdata.json"]
+
+    def setUp(self):
+        FakeClient.records, FakeClient.error = [], None
+        self.user = Dojo_User.objects.get(username="admin")
+        self.connector = Connector(label="big", connector_type="tenable_io", engagement=Engagement.objects.first(), run_as=self.user)
+        self.connector.set_credentials({"access_key": "a", "secret_key": "b"})
+        self.connector.save()
+        for target in (patch("dojo.connectors.services.build_client", side_effect=lambda _connector: FakeClient()),
+                       patch("dojo.connectors.services.TARGET_BATCH_RECORDS", 2)):
+            target.start()
+            self.addCleanup(target.stop)
+
+    def active(self):
+        return Finding.objects.filter(test=self.connector.test, active=True)
+
+    def test_batch_count_follows_the_first_runs_size_and_is_then_fixed(self):
+        FakeClient.records = [tenable_record(i) for i in range(5)]
+        run = run_connector(self.connector.pk)
+        self.assertEqual((3, 3), (run.batches_total, run.batches_done))
+        self.connector.refresh_from_db()
+        self.assertEqual(3, self.connector.batch_count)
+        FakeClient.records = [tenable_record(i) for i in range(20)]
+        self.assertEqual(3, run_connector(self.connector.pk).batches_total, "a later, bigger run keeps the batches: findings must stay where they are")
+
+    def test_every_record_is_imported_once_across_batches(self):
+        FakeClient.records = [tenable_record(i) for i in range(7)]
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_SUCCESS, run.status, run.error)
+        self.assertEqual(7, run.new)
+        self.connector.refresh_from_db()
+        self.assertEqual(7, self.active().count())
+        services = set(self.active().values_list("service", flat=True))
+        self.assertTrue(all(service.startswith("batch-") for service in services), services)
+        self.assertEqual(1, type(self.connector).objects.count(), "all batches share the one test")
+
+    def test_a_reimport_closes_only_what_disappeared_not_other_batches(self):
+        FakeClient.records = [tenable_record(i) for i in range(7)]
+        run_connector(self.connector.pk)
+        self.connector.refresh_from_db()
+        test_id = self.connector.test_id
+        FakeClient.records = [tenable_record(i) for i in range(7) if i != 3]
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_SUCCESS, run.status, run.error)
+        self.assertEqual((0, 1, 6), (run.new, run.closed, run.untouched))
+        self.connector.refresh_from_db()
+        self.assertEqual(test_id, self.connector.test_id)
+        self.assertEqual(6, self.active().count())
+
+    def test_a_batch_that_became_empty_still_closes_its_findings(self):
+        FakeClient.records = [tenable_record(i) for i in range(7)]
+        run_connector(self.connector.pk)
+        FakeClient.records = []
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_SUCCESS, run.status, run.error)
+        self.assertEqual(7, run.closed)
+        self.connector.refresh_from_db()
+        self.assertEqual(0, self.active().count())
+
+    def test_a_failure_part_way_keeps_the_batches_already_imported_and_the_next_run_finishes(self):
+        from dojo.importers.services import reimport_scan as real_reimport  # noqa: PLC0415
+        FakeClient.records = [tenable_record(i) for i in range(5)]
+        calls = []
+
+        def fail_on_second(**kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                msg = "boom"
+                raise RuntimeError(msg)
+            return real_reimport(**kwargs)
+
+        with patch("dojo.importers.services.reimport_scan", side_effect=fail_on_second):
+            run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_FAILED, run.status)
+        self.assertEqual((1, 3), (run.batches_done, run.batches_total))
+        self.assertIn("1 of 3 batches had been imported", run.error)
+        self.connector.refresh_from_db()
+        self.assertIsNotNone(self.connector.test_id, "the first batch created the test, so the next run reimports into it")
+        self.assertIsNone(self.connector.running_since)
+
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_SUCCESS, run.status, run.error)
+        self.connector.refresh_from_db()
+        self.assertEqual(5, self.active().count())
+
+    def test_a_run_left_running_by_a_dead_worker_is_marked_failed_when_the_claim_goes_stale(self):
+        stale = ConnectorRun.objects.create(connector=self.connector)
+        Connector.objects.filter(pk=self.connector.pk).update(running_since=timezone.now() - timedelta(hours=7))
+        FakeClient.records = [tenable_record(1)]
+        run = run_connector(self.connector.pk)
+        self.assertEqual(ConnectorRun.STATUS_SUCCESS, run.status)
+        stale.refresh_from_db()
+        self.assertEqual(ConnectorRun.STATUS_FAILED, stale.status)
+        self.assertIn("worker stopped", stale.error)
+        self.assertIsNotNone(stale.finished)
+
+    def test_a_run_that_is_still_alive_is_not_taken_over(self):
+        alive = ConnectorRun.objects.create(connector=self.connector)
+        Connector.objects.filter(pk=self.connector.pk).update(running_since=timezone.now() - timedelta(hours=1))
+        self.assertIsNone(run_connector(self.connector.pk))
+        alive.refresh_from_db()
+        self.assertEqual(ConnectorRun.STATUS_RUNNING, alive.status)
+
+    def test_the_same_key_always_goes_to_the_same_batch_and_nothing_is_lost(self):
+        import io  # noqa: PLC0415
+        import json  # noqa: PLC0415
+        lines = b"".join(json.dumps({"id": i}).encode() + b"\n" for i in range(200))
+        key = lambda record: str(record["id"])  # noqa: E731
+        first = split_into_batches(io.BytesIO(lines), 7, key)
+        second = split_into_batches(io.BytesIO(lines), 7, key)
+        self.assertEqual([b.read() for b in first], [b.read() for b in second])
+        sizes = []
+        for batch in first:
+            batch.seek(0)
+            sizes.append([json.loads(line)["id"] for line in batch])
+        self.assertEqual(list(range(200)), sorted(i for ids in sizes for i in ids), "nothing lost or duplicated")
+        self.assertGreater(min(len(ids) for ids in sizes), 0, "200 keys spread over 7 batches")

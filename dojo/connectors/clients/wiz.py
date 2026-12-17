@@ -10,7 +10,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError
+from dojo.connectors.clients.base import BaseConnectorClient, ConnectorError, severities_from
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -63,6 +63,11 @@ query VulnerabilityFindings($first: Int, $after: String, $filterBy: Vulnerabilit
   }
 }
 """
+
+# DefectDojo severity -> Wiz values, and the field that carries the severity in each kind of record.
+WIZ_SEVERITIES = {"Info": ("INFORMATIONAL", "NONE"), "Low": ("LOW",), "Medium": ("MEDIUM",), "High": ("HIGH",), "Critical": ("CRITICAL",)}
+WIZ_RANK = {value: rank for rank, values in enumerate(WIZ_SEVERITIES.values()) for value in values}
+SEVERITY_FIELD = {"issue": "severity", "vulnerability": "vendorSeverity"}
 
 # dataset -> (query, root field, record kind, filter selecting only unresolved items)
 _DATASET_SPEC = {
@@ -141,6 +146,26 @@ class WizClient(BaseConnectorClient):
         msg = f"{what} failed"  # unreachable: the loop returns or raises
         raise ConnectorError(msg)
 
+    def record_key(self, record: dict[str, Any]) -> str:
+        return f"{record.get('_kind')}:{record.get('id')}"
+
+    def _minimum_severity(self) -> str:
+        return self.config.get("minimum_severity") or "Info"
+
+    def _filters(self, dataset: str) -> dict[str, Any]:
+        """Server-side filter for one dataset: unresolved items at or above the minimum severity."""
+        filter_by = dict(_DATASET_SPEC[dataset][3])
+        if self._minimum_severity() != "Info":
+            wanted = [value for name in severities_from(self._minimum_severity()) for value in WIZ_SEVERITIES[name]]
+            filter_by["severity" if dataset == "issues" else "vendorSeverity"] = wanted
+        return filter_by
+
+    def _severe_enough(self, record: dict[str, Any]) -> bool:
+        """The same cut as the server-side filter, applied again here so a tenant that ignores it still gives the right set."""
+        minimum_rank = WIZ_RANK[WIZ_SEVERITIES[self._minimum_severity()][0]] if self._minimum_severity() in WIZ_SEVERITIES else 0
+        value = str(record.get(SEVERITY_FIELD.get(record.get("_kind"), "severity")) or "").upper()
+        return WIZ_RANK.get(value, minimum_rank) >= minimum_rank
+
     def test_connection(self) -> str:
         """
         Authenticate, then run each configured query for a single row.
@@ -152,8 +177,8 @@ class WizClient(BaseConnectorClient):
         self._graphql(token, "query { __typename }", {}, "Wiz connection test")
         datasets = self._datasets()
         for dataset in datasets:
-            query, _root, _kind, base_filter = _DATASET_SPEC[dataset]
-            self._graphql(token, query, {"first": 1, "after": None, "filterBy": dict(base_filter)}, f"Wiz {dataset} query check")
+            query = _DATASET_SPEC[dataset][0]
+            self._graphql(token, query, {"first": 1, "after": None, "filterBy": self._filters(dataset)}, f"Wiz {dataset} query check")
         return f"Connected to Wiz; the {' and '.join(datasets)} queries are accepted"
 
     def _datasets(self) -> list[str]:
@@ -167,8 +192,8 @@ class WizClient(BaseConnectorClient):
     def iter_records(self) -> Iterator[dict[str, Any]]:
         token = self._token()
         for dataset in self._datasets():
-            query, root, kind, base_filter = _DATASET_SPEC[dataset]
-            filter_by = dict(base_filter)
+            query, root, kind, _base_filter = _DATASET_SPEC[dataset]
+            filter_by = self._filters(dataset)
             if self.config.get("project_id"):
                 filter_by["projectId"] = [self.config["project_id"]] if dataset == "issues" else self.config["project_id"]
             after = None
@@ -177,7 +202,9 @@ class WizClient(BaseConnectorClient):
                 data, page_size = self._graphql_page(token, query, {"first": page_size, "after": after, "filterBy": filter_by}, f"Wiz {dataset} query")
                 page = data.get(root) or {}
                 for node in page.get("nodes") or []:
-                    yield {"_kind": kind, **node}
+                    record = {"_kind": kind, **node}
+                    if self._severe_enough(record):
+                        yield record
                 info = page.get("pageInfo") or {}
                 if not info.get("hasNextPage"):
                     break

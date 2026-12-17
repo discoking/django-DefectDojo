@@ -7,6 +7,7 @@ parser under ``dojo/tools`` turns that stream into findings.
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 from abc import ABC, abstractmethod
@@ -23,6 +24,13 @@ DEFAULT_TIMEOUT = (10, 120)  # connect, read (seconds)
 MAX_ATTEMPTS = 5
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 MAX_DETAIL_LENGTH = 500
+SEVERITY_ORDER = ("Info", "Low", "Medium", "High", "Critical")
+
+
+def severities_from(minimum: str) -> list[str]:
+    """Severity names (DefectDojo spelling) at or above ``minimum``; every severity when it is unknown."""
+    names = list(SEVERITY_ORDER)
+    return names[names.index(minimum):] if minimum in names else names
 
 
 class ConnectorError(Exception):
@@ -59,6 +67,16 @@ class BaseConnectorClient(ABC):
     @abstractmethod
     def iter_records(self) -> Iterator[dict[str, Any]]:
         """Yield every record the paired parser needs, as JSON-serializable dicts."""
+
+    def record_key(self, record: dict[str, Any]) -> str:
+        """
+        A string that identifies one finding and never changes while it stays open.
+
+        It decides which batch a record is imported in, so the same finding must give the same key on every
+        run. The default hashes the whole record, which only suits records that do not change; vendors
+        override it with their own stable identifier.
+        """
+        return json.dumps(record, sort_keys=True)
 
     def _request(self, method: str, url: str, *, what: str, **kwargs) -> requests.Response:
         """Send a request, retrying rate limits and transient server errors with backoff."""

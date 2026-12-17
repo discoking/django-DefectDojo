@@ -283,3 +283,60 @@ class TestWizTransientErrors(TestCase):
             list(client.iter_records())
         self.assertEqual(1, len(self.sent(session)))
         sleep.assert_not_called()
+
+
+class TestSeverityFilter(TestCase):
+    def wiz(self, minimum, *responses):
+        session = session_returning(*responses)
+        client = WizClient(base_url="", credentials={"client_id": "id", "client_secret": "s"}, config={"minimum_severity": minimum}, session=session)
+        return client, session
+
+    @staticmethod
+    def page(root, nodes):
+        return response(200, {"data": {root: {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}}})
+
+    def test_wiz_asks_for_medium_and_above_on_the_server(self):
+        client, session = self.wiz("Medium", response(200, {"access_token": "t"}), self.page("issues", []), self.page("vulnerabilityFindings", []))
+        list(client.iter_records())
+        issues, vulns = (c.kwargs["json"]["variables"]["filterBy"] for c in session.request.call_args_list[1:])
+        self.assertEqual(["MEDIUM", "HIGH", "CRITICAL"], issues["severity"])
+        self.assertEqual(["MEDIUM", "HIGH", "CRITICAL"], vulns["vendorSeverity"])
+        self.assertEqual(["OPEN"], vulns["status"], "the unresolved-only filter is kept")
+
+    def test_wiz_sends_no_severity_filter_for_info(self):
+        client, session = self.wiz("Info", response(200, {"access_token": "t"}), self.page("issues", []), self.page("vulnerabilityFindings", []))
+        list(client.iter_records())
+        for call in session.request.call_args_list[1:]:
+            filter_by = call.kwargs["json"]["variables"]["filterBy"]
+            self.assertNotIn("severity", filter_by)
+            self.assertNotIn("vendorSeverity", filter_by)
+
+    def test_test_connection_checks_the_same_filter_the_run_uses(self):
+        client, session = self.wiz("High", response(200, {"access_token": "t"}), response(200, {"data": {}}), self.page("issues", []), self.page("vulnerabilityFindings", []))
+        client.test_connection()
+        self.assertEqual(["HIGH", "CRITICAL"], session.request.call_args_list[3].kwargs["json"]["variables"]["filterBy"]["vendorSeverity"])
+
+    def test_wiz_drops_records_below_the_minimum_even_if_the_server_sends_them(self):
+        nodes = [{"id": "a", "vendorSeverity": "LOW"}, {"id": "b", "vendorSeverity": "HIGH"}, {"id": "c"}]
+        client, _ = self.wiz("Medium", response(200, {"access_token": "t"}), self.page("issues", []), self.page("vulnerabilityFindings", nodes))
+        self.assertEqual(["b", "c"], [r["id"] for r in client.iter_records()], "unknown severity is kept, not silently lost")
+
+    def test_wiz_record_key_is_the_kind_and_id(self):
+        client, _ = self.wiz("Info")
+        self.assertEqual("issue:7", client.record_key({"_kind": "issue", "id": "7", "status": "OPEN"}))
+        self.assertEqual(client.record_key({"_kind": "vulnerability", "id": "7"}), client.record_key({"_kind": "vulnerability", "id": "7", "status": "RESOLVED"}))
+        self.assertNotEqual(client.record_key({"_kind": "issue", "id": "7"}), client.record_key({"_kind": "vulnerability", "id": "7"}))
+
+    def test_tenable_derives_severities_from_the_minimum(self):
+        client = TenableIOClient(base_url="", credentials={"access_key": "a", "secret_key": "b"}, config={"minimum_severity": "Medium"}, session=MagicMock())
+        self.assertEqual(["medium", "high", "critical"], client._export_filters()["severity"])
+        explicit = TenableIOClient(base_url="", credentials={"access_key": "a", "secret_key": "b"}, config={"minimum_severity": "Medium", "severities": ["critical"]}, session=MagicMock())
+        self.assertEqual(["critical"], explicit._export_filters()["severity"], "an explicit list wins")
+        everything = TenableIOClient(base_url="", credentials={"access_key": "a", "secret_key": "b"}, config={"minimum_severity": "Info"}, session=MagicMock())
+        self.assertNotIn("severity", everything._export_filters())
+
+    def test_tenable_record_key_ignores_fields_that_change(self):
+        client = TenableIOClient(base_url="", credentials={"access_key": "a", "secret_key": "b"}, session=MagicMock())
+        record = {"asset": {"uuid": "u1"}, "plugin": {"id": 5}, "port": {"port": 443, "protocol": "TCP"}, "severity": "high"}
+        self.assertEqual(client.record_key(record), client.record_key({**record, "severity": "critical", "last_found": "later"}))
+        self.assertNotEqual(client.record_key(record), client.record_key({**record, "port": {"port": 80, "protocol": "TCP"}}))

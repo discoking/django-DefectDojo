@@ -46,7 +46,12 @@ class Connector(models.Model):
     last_success_at = models.DateTimeField(null=True, blank=True, editable=False)
     last_status = models.CharField(max_length=20, blank=True, default="", editable=False)
     last_error = models.TextField(blank=True, default="", editable=False)
+    # Set when a run claims the connector and refreshed as the run makes progress, so a run that stops
+    # reporting for STALE_RUN_AFTER is taken to be dead.
     running_since = models.DateTimeField(null=True, blank=True, editable=False)
+    # How many batches the records are split into. Fixed on the first run (0 = not decided yet) because a
+    # finding must land in the same batch on every run: each batch is imported as its own ``service`` scope.
+    batch_count = models.PositiveSmallIntegerField(default=0, editable=False)
 
     class Meta:
         ordering = ["label"]
@@ -99,6 +104,8 @@ class ConnectorRun(models.Model):
     finished = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20, default=STATUS_RUNNING)
     records_fetched = models.PositiveIntegerField(default=0)
+    batches_total = models.PositiveIntegerField(default=0)
+    batches_done = models.PositiveIntegerField(default=0)
     new = models.PositiveIntegerField(default=0)
     closed = models.PositiveIntegerField(default=0)
     reactivated = models.PositiveIntegerField(default=0)
